@@ -22,6 +22,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -519,149 +520,68 @@ var dayNames = map[string]time.Weekday{
 	"sat": time.Saturday, "saturday": time.Saturday,
 }
 
-// absoluteLayouts are tried in order against the full input string.
-var absoluteLayouts = []string{
-	// ISO 8601 with timezone
-	time.RFC3339Nano,
-	time.RFC3339,
-	// ISO 8601 without timezone
-	"2006-01-02T15:04:05.999999999",
-	"2006-01-02T15:04:05",
-	"2006-01-02T15:04",
-	// Date + time, space separator
-	"2006-01-02 15:04:05.999999999",
-	"2006-01-02 15:04:05",
-	"2006-01-02 15:04",
-	// Date only (ISO)
+// dateLayouts and clockLayouts are combined to build absoluteLayouts, so every
+// date form accepts every time-of-day form. None of them mention a timezone:
+// splitZone removes that before the layouts are tried.
+var dateLayouts = []string{
 	"2006-01-02",
-	// Slash date + time
-	"01/02/2006 15:04:05",
-	"01/02/2006 15:04",
-	"01/02/06 15:04:05",
-	"01/02/06 15:04",
-	// Slash date only
 	"01/02/2006",
 	"01/02/06",
-	// Full month name, day, year (comma optional)
-	"January 2, 2006 15:04:05 MST",
-	"January 2, 2006 15:04:05 -0700",
-	"January 2, 2006 15:04:05",
-	"January 2, 2006 3:04:05 PM MST",
-	"January 2, 2006 3:04:05 PM -0700",
-	"January 2, 2006 3:04:05 PM",
-	"January 2, 2006 3:04 PM MST",
-	"January 2, 2006 3:04 PM -0700",
-	"January 2, 2006 3:04 PM",
-	"January 2, 2006 3 PM MST",
-	"January 2, 2006 3 PM -0700",
-	"January 2, 2006 3 PM",
-	"January 2, 2006 15:04 MST",
-	"January 2, 2006 15:04 -0700",
-	"January 2, 2006 15:04",
 	"January 2, 2006",
-	"January 2 2006 15:04:05 MST",
-	"January 2 2006 15:04:05 -0700",
-	"January 2 2006 15:04:05",
-	"January 2 2006 3:04:05 PM MST",
-	"January 2 2006 3:04:05 PM -0700",
-	"January 2 2006 3:04:05 PM",
-	"January 2 2006 3:04 PM MST",
-	"January 2 2006 3:04 PM -0700",
-	"January 2 2006 3:04 PM",
-	"January 2 2006 15:04 MST",
-	"January 2 2006 15:04 -0700",
-	"January 2 2006 15:04",
 	"January 2 2006",
-	// Month name, day, time, zone, year LAST (e.g. "July 19 11:59 PM PDT 2026")
-	"January 2 3:04:05 PM MST 2006",
-	"January 2 3:04:05 PM -0700 2006",
-	"January 2 3:04 PM MST 2006",
-	"January 2 3:04 PM -0700 2006",
-	"January 2 15:04:05 MST 2006",
-	"January 2 15:04:05 -0700 2006",
-	"January 2 15:04 MST 2006",
-	"January 2 15:04 -0700 2006",
-	"Jan 2 3:04:05 PM MST 2006",
-	"Jan 2 3:04:05 PM -0700 2006",
-	"Jan 2 3:04 PM MST 2006",
-	"Jan 2 3:04 PM -0700 2006",
-	"Jan 2 15:04:05 MST 2006",
-	"Jan 2 15:04:05 -0700 2006",
-	"Jan 2 15:04 MST 2006",
-	"Jan 2 15:04 -0700 2006",
-	// Abbreviated month name, day, year (comma optional)
-	"Jan 2, 2006 15:04:05 MST",
-	"Jan 2, 2006 15:04:05 -0700",
-	"Jan 2, 2006 15:04:05",
-	"Jan 2, 2006 3:04:05 PM MST",
-	"Jan 2, 2006 3:04:05 PM -0700",
-	"Jan 2, 2006 3:04:05 PM",
-	"Jan 2, 2006 3:04 PM MST",
-	"Jan 2, 2006 3:04 PM -0700",
-	"Jan 2, 2006 3:04 PM",
-	"Jan 2, 2006 3 PM MST",
-	"Jan 2, 2006 3 PM -0700",
-	"Jan 2, 2006 3 PM",
-	"Jan 2, 2006 15:04 MST",
-	"Jan 2, 2006 15:04 -0700",
-	"Jan 2, 2006 15:04",
 	"Jan 2, 2006",
-	"Jan 2 2006 15:04:05 MST",
-	"Jan 2 2006 15:04:05 -0700",
-	"Jan 2 2006 15:04:05",
-	"Jan 2 2006 3:04:05 PM MST",
-	"Jan 2 2006 3:04:05 PM -0700",
-	"Jan 2 2006 3:04:05 PM",
-	"Jan 2 2006 3:04 PM MST",
-	"Jan 2 2006 3:04 PM -0700",
-	"Jan 2 2006 3:04 PM",
-	"Jan 2 2006 15:04 MST",
-	"Jan 2 2006 15:04 -0700",
-	"Jan 2 2006 15:04",
 	"Jan 2 2006",
-	// Day first, full month name
-	"2 January 2006 15:04:05",
-	"2 January 2006 15:04",
 	"2 January 2006",
-	// Day first, abbreviated month name
-	"2 Jan 2006 15:04:05",
-	"2 Jan 2006 15:04",
 	"2 Jan 2006",
-	// DD-Mon-YYYY
-	"02-Jan-2006 15:04:05",
-	"02-Jan-2006 15:04",
-	"02-Jan-2006",
-	// Month name + year only
-	"January 2006",
-	"Jan 2006",
-	// RFC / ctime variants
-	"02 Jan 2006 15:04:05 MST",
-	"02 Jan 2006 15:04:05 -0700",
-	time.RFC1123Z,
-	time.RFC1123,
-	time.RFC822Z,
-	time.RFC822,
-	"Mon, 02 Jan 2006 15:04:05 -0700",
-	"Mon Jan 2 15:04:05 MST 2006",
-	"Mon Jan 2 15:04:05 2006",
+	"2 Jan 06",
+	"2-Jan-2006",
+}
+
+// clockLayouts are the time-of-day forms. Go accepts fractional seconds in the
+// input even though the layouts don't mention them.
+var clockLayouts = []string{
+	"15:04:05",
+	"15:04",
+	"3:04:05 PM",
+	"3:04 PM",
+	"3 PM",
+}
+
+// absoluteLayouts are tried in order against the input, less any leading
+// weekday and timezone.
+var absoluteLayouts = buildAbsoluteLayouts()
+
+func buildAbsoluteLayouts() []string {
+	layouts := []string{
+		// ISO 8601 with the T separator
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04",
+		"2006-01-02T15",
+		// Month name + year only
+		"January 2006",
+		"Jan 2006",
+	}
+	for _, d := range dateLayouts {
+		layouts = append(layouts, d)
+		for _, c := range clockLayouts {
+			layouts = append(layouts, d+" "+c)
+		}
+	}
+	// Year last, as in date's own default output ("Dec 11 21:24:00 2026")
+	for _, d := range []string{"January 2", "Jan 2"} {
+		for _, c := range clockLayouts {
+			layouts = append(layouts, d+" "+c+" 2006")
+		}
+	}
+	return layouts
 }
 
 // timeOnlyLayouts are tried when the input looks like a bare time; today's date is attached.
 var timeOnlyLayouts = []string{
-	// 24-hour with timezone
-	"15:04:05 MST",
-	"15:04:05 -0700",
-	"15:04 MST",
-	"15:04 -0700",
-	// 24-hour bare
+	// 24-hour
 	"15:04:05",
 	"15:04",
-	// 12-hour with timezone
-	"3:04:05 PM MST",
-	"3:04:05 PM -0700",
-	"3:04 PM MST",
-	"3:04 PM -0700",
-	// 12-hour bare (Go is case-insensitive for AM/PM values)
+	// 12-hour (Go is case-insensitive for AM/PM values)
 	"3:04:05 PM",
 	"3:04:05PM",
 	"3:04 PM",
@@ -684,33 +604,22 @@ func parseDate(s string) (time.Time, error) {
 		return time.Unix(epoch, 0), nil
 	}
 
-	// Strip a leading "Weekday," prefix (e.g. "Sunday, July 19, 2026 ...").
-	// GNU date accepts a leading weekday name; the remaining date is what matters.
-	norm := stripLeadingWeekday(s)
-
-	// Normalize slash dates before layout matching (fixes "1/1/2026 06:00" etc.)
-	norm = normalizeSlashDate(norm)
-
-	// Normalize an attached or lower-case meridiem ("3:59pm" -> "3:59 PM") so a
-	// single set of "3:04 PM" layouts covers every spelling.
-	norm = normalizeMeridiem(norm)
-
-	// Go's parser can't map timezone abbreviations (PDT, EST, ...) to offsets,
-	// so replace any recognized abbreviation token with its numeric offset.
-	norm = normalizeZoneAbbrev(norm)
-
-	// Try absolute layouts
+	// Try absolute layouts. GNU date ignores a weekday name that comes with a
+	// date, with or without a comma after it.
+	norm, loc := normalizeDate(stripLeadingWeekday(s, false))
 	for _, layout := range absoluteLayouts {
-		if t, err := time.ParseInLocation(layout, norm, time.Local); err == nil {
+		if t, err := time.ParseInLocation(layout, norm, loc); err == nil {
 			return t, nil
 		}
 	}
 
-	// Try time-only layouts; attach today's date
+	// Try time-only layouts; attach today's date. Here a weekday without a comma
+	// matters ("fri 08:00" is next Friday), so it is left for the relative parser.
+	norm, loc = normalizeDate(stripLeadingWeekday(s, true))
 	for _, layout := range timeOnlyLayouts {
-		if t, err := time.ParseInLocation(layout, norm, time.Local); err == nil {
+		if t, err := time.ParseInLocation(layout, norm, loc); err == nil {
 			y, m, d := now.Date()
-			return time.Date(y, m, d, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), now.Location()), nil
+			return time.Date(y, m, d, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc), nil
 		}
 	}
 
@@ -728,20 +637,71 @@ func midnight(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
-// stripLeadingWeekday removes a leading "Weekday," prefix (full or abbreviated,
-// case-insensitive), e.g. "Sunday, July 19, 2026" -> "July 19, 2026". Only a
-// weekday immediately followed by a comma is stripped, so it never interferes
-// with ctime-style "Mon Jan 2 ..." layouts.
-func stripLeadingWeekday(s string) string {
-	comma := strings.Index(s, ",")
-	if comma < 0 {
+// normalizeDate puts a date string into the shape the layouts expect and
+// separates its timezone, returning the location to interpret the rest in
+// (time.Local when the string names no zone).
+func normalizeDate(s string) (string, *time.Location) {
+	s = strings.Join(strings.Fields(s), " ")
+	s = normalizeSlashDate(s)  // "1/1/2026" -> "01/01/2026"
+	s = normalizeMeridiem(s)   // "3:59pm" -> "3:59 PM"
+	s = normalizeZoneAbbrev(s) // "CST" -> "-0600"
+	return splitZone(s)
+}
+
+// zoneAfterTime matches a numeric UTC offset (or Z) that directly follows a time
+// of day and is followed by nothing but an optional year. Requiring that keeps
+// it from matching the "-11" in "2026-12-11".
+var zoneAfterTime = regexp.MustCompile(
+	`(\d:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?: [AP]M)?|\d [AP]M|T\d{2}) ?(Z|[+-]\d{2}(?::?\d{2})?)( \d{4})?$`)
+
+// splitZone removes the UTC offset from s and returns it as a location. The
+// layouts then never have to deal with zones, which Go only half supports: it
+// cannot resolve an abbreviation, and a layout written for one rejects an offset.
+func splitZone(s string) (string, *time.Location) {
+	m := zoneAfterTime.FindStringSubmatchIndex(s)
+	if m == nil {
+		return s, time.Local
+	}
+	zone := s[m[4]:m[5]]
+	rest := s[:m[3]] + s[m[5]:]
+	if zone == "Z" {
+		return rest, time.UTC
+	}
+	digits := strings.Replace(zone[1:], ":", "", 1)
+	hours, _ := strconv.Atoi(digits[:2])
+	minutes := 0
+	if len(digits) == 4 {
+		minutes, _ = strconv.Atoi(digits[2:])
+	}
+	if minutes > 59 || hours*60+minutes > 24*60 {
+		return s, time.Local // not a real offset; leave it to fail to parse
+	}
+	offset := (hours*60 + minutes) * 60
+	if zone[0] == '-' {
+		offset = -offset
+	}
+	return rest, time.FixedZone("", offset)
+}
+
+// stripLeadingWeekday removes a leading weekday name (full or abbreviated,
+// case-insensitive), e.g. "Sunday, July 19, 2026" -> "July 19, 2026". With
+// needComma set, a weekday not followed by a comma is kept.
+func stripLeadingWeekday(s string, needComma bool) string {
+	end := strings.IndexAny(s, ", \t")
+	if end < 0 {
 		return s
 	}
-	first := strings.TrimSpace(s[:comma])
-	if _, ok := dayNames[strings.ToLower(first)]; ok {
-		return strings.TrimSpace(s[comma+1:])
+	if _, ok := dayNames[strings.ToLower(s[:end])]; !ok {
+		return s
 	}
-	return s
+	rest := strings.TrimSpace(s[end:])
+	if strings.HasPrefix(rest, ",") {
+		return strings.TrimSpace(rest[1:])
+	}
+	if needComma {
+		return s
+	}
+	return rest
 }
 
 // zoneAbbrevOffset maps common timezone abbreviations to fixed numeric offsets,
@@ -766,6 +726,24 @@ var zoneAbbrevOffset = map[string]string{
 	"AEST": "+1000", "AEDT": "+1100",
 	"AWST": "+0800", "ACST": "+0930", "ACDT": "+1030",
 	"NZST": "+1200", "NZDT": "+1300",
+	"IST": "+0530", "SGT": "+0800",
+	// Russia / Africa
+	"MSK": "+0300", "MSD": "+0400",
+	"WAT": "+0100", "CAT": "+0200", "SAST": "+0200", "EAT": "+0300",
+}
+
+// localZoneOffset looks up an abbreviation used by the local timezone during the
+// coming year. Like GNU date, this takes priority over zoneAbbrevOffset, since
+// some abbreviations are ambiguous: CST is also China Standard Time.
+func localZoneOffset(abbrev string) (string, bool) {
+	now := time.Now().In(time.Local)
+	for quarter := 0; quarter < 4; quarter++ {
+		t := now.AddDate(0, 0, quarter*90)
+		if name, _ := t.Zone(); strings.EqualFold(name, abbrev) {
+			return t.Format("-0700"), true
+		}
+	}
+	return "", false
 }
 
 // normalizeMeridiem rewrites AM/PM markers into a single canonical spelling:
@@ -809,7 +787,11 @@ func normalizeZoneAbbrev(s string) string {
 	fields := strings.Fields(s)
 	changed := false
 	for i, f := range fields {
-		if off, ok := zoneAbbrevOffset[strings.ToUpper(f)]; ok {
+		off, ok := localZoneOffset(f)
+		if !ok {
+			off, ok = zoneAbbrevOffset[strings.ToUpper(f)]
+		}
+		if ok {
 			fields[i] = off
 			changed = true
 		}
